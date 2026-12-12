@@ -377,6 +377,9 @@ function TxRow({
           <span className="block truncate text-[14px] font-semibold leading-tight text-ink">
             {tx.category}
           </span>
+          {tx.comment && (
+            <span className="block break-words text-[12px] leading-snug text-muted">{tx.comment}</span>
+          )}
           <span className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-muted">
             {fmtTime(tx.date)}
             {tx.hasReceipt && (

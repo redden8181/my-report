@@ -11,6 +11,7 @@ import { HomeScreen } from "./components/HomeScreen";
 import { ReportPreview } from "./components/ReportPreview";
 import { ReportsHistory } from "./components/ReportsHistory";
 import { Settings } from "./components/Settings";
+import { isCarryOver } from "./utils";
 
 type Tab = "home" | "report" | "archive" | "settings";
 
@@ -37,7 +38,7 @@ function Header() {
           </span>
         </div>
         <span className="font-mono text-[11px] font-bold text-muted">
-          {data.transactions.length} оп.
+          {data.transactions.filter((t) => !isCarryOver(t)).length} оп.
         </span>
       </div>
     </header>

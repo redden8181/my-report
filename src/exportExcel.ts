@@ -2,7 +2,7 @@ import * as XLSX from "xlsx-js-style";
 import type { Report, Transaction } from "./types";
 import {
   backupFileName,
-  chronological,
+  summarizePeriod,
   downloadBlob,
   fmtDateTimeExcel,
   reportFileName,
@@ -71,7 +71,7 @@ const signed = (t: Transaction) =>
  */
 function buildSheet(rep: Report): XLSX.WorkSheet {
   // гарантия порядка: строго по дате, старые сверху, новые снизу
-  const txs = chronological(rep.transactions);
+  const { activity: txs, openingBalance, totalTopup, totalExpense } = summarizePeriod(rep.transactions);
 
   const title = "Отчёт о расходах";
   const period = `Период: ${fmtDateTimeExcel(rep.startDate).slice(0, 10)} — ${fmtDateTimeExcel(
@@ -90,7 +90,7 @@ function buildSheet(rep: Report): XLSX.WorkSheet {
     rows.push([
       i + 1,
       fmtDateTimeExcel(t.date),
-      t.category,
+      t.comment ? `${t.category}\n${t.comment}` : t.category,
       signed(t),
       t.type === "topup" ? "—" : t.hasReceipt ? "Есть" : "—",
       t.balanceAfter,
@@ -99,11 +99,12 @@ function buildSheet(rep: Report): XLSX.WorkSheet {
 
   rows.push([]);
   const totalsStart = rows.length;
-  rows.push(["Пополнено", null, null, rep.totalTopup, null, null]);
-  rows.push(["Потрачено", null, null, -Math.abs(rep.totalExpense), null, null]);
+  if (openingBalance !== 0) rows.push([openingBalance < 0 ? "Долг на начало" : "Остаток на начало", null, null, openingBalance, null, null]);
+  rows.push(["Пополнено", null, null, totalTopup, null, null]);
+  rows.push(["Потрачено", null, null, totalExpense ? -totalExpense : 0, null, null]);
   const isDebt = rep.finalBalance < 0;
   rows.push([
-    isDebt ? "Долг" : "Остаток",
+    isDebt ? "Долг на конец" : "Остаток на конец",
     null,
     null,
     rep.finalBalance,
@@ -111,6 +112,7 @@ function buildSheet(rep: Report): XLSX.WorkSheet {
     null,
   ]);
 
+  const totalRows = rows.length - totalsStart;
   const ws = XLSX.utils.aoa_to_sheet(rows);
 
   ws["!cols"] = [
@@ -125,7 +127,7 @@ function buildSheet(rep: Report): XLSX.WorkSheet {
   ws["!merges"] = [
     { s: { r: 0, c: 0 }, e: { r: 0, c: 5 } },
     { s: { r: 1, c: 0 }, e: { r: 1, c: 5 } },
-    ...[0, 1, 2].flatMap((k) => [
+    ...Array.from({ length: totalRows }, (_, k) => k).flatMap((k) => [
       { s: { r: totalsStart + k, c: 0 }, e: { r: totalsStart + k, c: 2 } },
       { s: { r: totalsStart + k, c: 3 }, e: { r: totalsStart + k, c: 5 } },
     ]),
@@ -140,7 +142,13 @@ function buildSheet(rep: Report): XLSX.WorkSheet {
     const r = HEAD_ROW + 1 + i;
     style(ws, { r, c: 0 }, S_BODY_CENTER);
     style(ws, { r, c: 1 }, S_BODY_CENTER);
-    style(ws, { r, c: 2 }, S_BODY);
+    const comment = txs[i].comment;
+    style(ws, { r, c: 2 }, comment ? { ...S_BODY, alignment: { wrapText: true, vertical: "center" } } : S_BODY);
+    if (comment) {
+      ws["!rows"] ??= [];
+      const lines = comment.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 19)), 1);
+      ws["!rows"][r] = { hpt: Math.min(380, 14 * lines + 5) };
+    }
     const sumCell = ensureCell(ws, { r, c: 3 });
     (sumCell as { s?: object }).s = {
       ...S_BODY,
@@ -156,7 +164,7 @@ function buildSheet(rep: Report): XLSX.WorkSheet {
     balCell.z = MONEY_FMT;
   }
 
-  for (let k = 0; k < 3; k++) {
+  for (let k = 0; k < totalRows; k++) {
     const r = totalsStart + k;
     for (let c = 0; c < 3; c++) style(ws, { r, c }, S_TOTAL_LABEL);
     for (let c = 3; c < 6; c++) style(ws, { r, c }, S_TOTAL_VALUE);
@@ -173,7 +181,7 @@ function buildSheet(rep: Report): XLSX.WorkSheet {
   return ws;
 }
 
-function buildWorkbook(rep: Report): ArrayBuffer {
+export function buildWorkbook(rep: Report): ArrayBuffer {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, buildSheet(rep), "Отчёт");
   return XLSX.write(wb, { bookType: "xlsx", type: "array" }) as ArrayBuffer;

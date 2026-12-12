@@ -43,6 +43,9 @@ jobs:
         env:
           VITE_BUILD_DATE: ${{ env.VITE_BUILD_DATE }}
 
+      - name: Check report storage and export
+        run: node --test tests/*.test.mjs
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
 

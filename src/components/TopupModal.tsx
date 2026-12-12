@@ -1,7 +1,7 @@
 import { useEffect, useState, type RefObject } from "react";
 import { CircleDollarSign } from "lucide-react";
 import { Sheet } from "./ui";
-import { formatMoney, parseAmount } from "../utils";
+import { formatMoney, parseAmount, TOPUP_COMMENT_LIMIT } from "../utils";
 import { useStore } from "../store";
 
 export function TopupModal({
@@ -17,13 +17,15 @@ export function TopupModal({
 }) {
   const { addTopup } = useStore();
   const [value, setValue] = useState("");
+  const [comment, setComment] = useState("");
 
   useEffect(() => {
     if (open) {
       setValue("");
+      setComment("");
       // подстраховка для браузеров, где синхронный фокус не сработал
       const t = window.setTimeout(() => {
-        if (document.activeElement !== inputRef.current) {
+        if (document.activeElement === document.body) {
           inputRef.current?.focus();
         }
       }, 340);
@@ -37,7 +39,7 @@ export function TopupModal({
 
   const confirm = () => {
     if (!amount) return;
-    addTopup(amount);
+    addTopup(amount, comment);
     onClose();
   };
 
@@ -59,7 +61,8 @@ export function TopupModal({
             ref={inputRef}
             value={value}
             onChange={(e) => setValue(e.target.value.replace(/[^\d.,]/g, ""))}
-            onKeyDown={(e) => e.key === "Enter" && confirm()}
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            enterKeyHint="done"
             inputMode="decimal"
             placeholder="0"
             aria-label="Сумма пополнения"
@@ -67,6 +70,20 @@ export function TopupModal({
           />
           <span className="font-mono text-[24px] font-bold text-pine">₽</span>
         </div>
+
+        <label className="block">
+          <span className="text-[13px] font-bold text-ink">Комментарий <span className="font-normal text-muted">(необязательно)</span></span>
+          <input
+            type="text"
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            maxLength={TOPUP_COMMENT_LIMIT}
+            placeholder="Например, деньги дал шеф"
+            enterKeyHint="done"
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            className="mt-1.5 w-full rounded-xl border border-edge bg-tint px-3 py-3 text-[16px] text-ink outline-none focus:border-pine/50"
+          />
+        </label>
 
         <button
           type="button"

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { Sheet, Switch } from "./ui";
-import { fmtDayMonthYear, fmtTime, parseAmount } from "../utils";
+import { fmtDayMonthYear, fmtTime, parseAmount, isCarryOver, TOPUP_COMMENT_LIMIT } from "../utils";
 import { useStore } from "../store";
 import type { Transaction } from "../types";
 
@@ -18,6 +18,7 @@ export function EditTransactionModal({
   const [category, setCategory] = useState("");
   const [amountStr, setAmountStr] = useState("");
   const [hasReceipt, setHasReceipt] = useState(false);
+  const [comment, setComment] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   // последний редактируемый объект — шторка не уезжает пустой
   const [lastTx, setLastTx] = useState<Transaction | null>(null);
@@ -28,6 +29,7 @@ export function EditTransactionModal({
       setCategory(tx.category);
       setAmountStr(nfPlain.format(tx.amount));
       setHasReceipt(tx.hasReceipt);
+      setComment(tx.comment ?? "");
       setConfirmDelete(false);
     }
   }, [tx]);
@@ -41,6 +43,7 @@ export function EditTransactionModal({
       category: category.trim(),
       amount,
       hasReceipt,
+      ...(tx.type === "topup" && !isCarryOver(tx) ? { comment: comment.trim() || undefined } : {}),
     });
     onClose();
   };
@@ -92,14 +95,29 @@ export function EditTransactionModal({
             </div>
           </label>
 
-          <div className="mt-4 flex items-center justify-between rounded-xl border border-edge bg-tint px-3.5 py-3">
-            <span className="text-[15px] font-medium text-ink">Чек есть</span>
-            <Switch
-              checked={hasReceipt}
-              onChange={setHasReceipt}
-              label="Чек есть"
-            />
-          </div>
+          {lastTx.type === "topup" && !isCarryOver(lastTx) && (
+            <label className="mt-3 block">
+              <span className="micro font-mono text-muted">Комментарий</span>
+              <input
+                value={comment}
+                onChange={(e) => setComment(e.target.value)}
+                maxLength={TOPUP_COMMENT_LIMIT}
+                placeholder="Например, деньги дал шеф"
+                className="mt-1.5 w-full rounded-xl border border-edge bg-tint px-3.5 py-3 text-[16px] text-ink outline-none focus:border-pine/50"
+              />
+            </label>
+          )}
+
+          {lastTx.type === "expense" && !isCarryOver(lastTx) && (
+            <div className="mt-4 flex items-center justify-between rounded-xl border border-edge bg-tint px-3.5 py-3">
+              <span className="text-[15px] font-medium text-ink">Чек есть</span>
+              <Switch
+                checked={hasReceipt}
+                onChange={setHasReceipt}
+                label="Чек есть"
+              />
+            </div>
+          )}
 
           <button
             type="button"

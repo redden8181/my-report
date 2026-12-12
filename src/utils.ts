@@ -1,6 +1,7 @@
 import { APP_VERSION, Transaction } from "./types";
 
 export const STORAGE_KEY = "otchet_app_data";
+export const TOPUP_COMMENT_LIMIT = 120;
 export { APP_VERSION };
 
 export const DEFAULT_CATEGORIES = [
@@ -39,16 +40,49 @@ const nfMoney = new Intl.NumberFormat("ru-RU", {
  * Сортировка стабильная: операции с одинаковой датой не меняются местами.
  */
 export function chronological<TransactionLike extends { date: string; type: string; amount: number }>(
-  txs: TransactionLike[]
+  txs: TransactionLike[],
+  openingBalance = 0
 ): (TransactionLike & { balanceAfter: number })[] {
   const time = (t: { date: string }) => new Date(t.date).getTime();
   const sorted = [...txs].sort((a, b) => time(a) - time(b));
 
-  let balance = 0;
+  let balance = openingBalance;
   return sorted.map((t) => {
     balance = round2(balance + (t.type === "topup" ? t.amount : -t.amount));
     return { ...t, balanceAfter: balance };
   });
+}
+
+export const CARRY_LABELS = {
+  topup: "Остаток с прошлого отчёта",
+  expense: "Долг с прошлого отчёта",
+} as const;
+
+export function isCarryOver(t: Transaction): boolean {
+  // Старые версии сохраняли перенос как обычную операцию с системной подписью.
+  return t.carryOver ?? t.category === CARRY_LABELS[t.type];
+}
+
+export function summarizePeriod(txs: Transaction[]) {
+  let openingBalance = 0;
+  let totalTopup = 0;
+  let totalExpense = 0;
+  const activity: Transaction[] = [];
+  for (const t of txs) {
+    if (isCarryOver(t)) openingBalance += t.type === "topup" ? t.amount : -t.amount;
+    else {
+      activity.push(t);
+      if (t.type === "topup") totalTopup += t.amount;
+      else totalExpense += t.amount;
+    }
+  }
+  openingBalance = round2(openingBalance);
+  return {
+    openingBalance,
+    totalTopup: round2(totalTopup),
+    totalExpense: round2(totalExpense),
+    activity: chronological(activity, openingBalance),
+  };
 }
 
 /** "1 234,56 ₽" / "−810 ₽" */
@@ -257,6 +291,7 @@ export function txMatchesWord(tx: Transaction, word: string): boolean {
   const hay = norm(
     [
       tx.category,
+      tx.comment ?? "",
       tx.type === "topup" ? "пополнение" : "",
       fmtDateExcel(tx.date),
       fmtDayMonth(tx.date),

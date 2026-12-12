@@ -5,6 +5,7 @@ import {
   useEffect,
   useMemo,
   useReducer,
+  useRef,
   type ReactNode,
 } from "react";
 import {
@@ -15,6 +16,9 @@ import {
 } from "./types";
 import {
   DEFAULT_CATEGORIES,
+  CARRY_LABELS,
+  summarizePeriod,
+  isCarryOver,
   STORAGE_KEY,
   chronological,
   round2,
@@ -60,6 +64,8 @@ function fixTransaction(raw: unknown): Transaction | null {
         : "Прочее",
     amount: round2(Math.abs(amount)),
     hasReceipt: Boolean(t.hasReceipt),
+    ...(typeof t.carryOver === "boolean" ? { carryOver: t.carryOver } : {}),
+    ...(typeof t.comment === "string" && t.comment.trim() ? { comment: t.comment } : {}),
     date,
     balanceAfter: 0,
   };
@@ -72,12 +78,7 @@ function fixReport(raw: unknown): Report | null {
     .map(fixTransaction)
     .filter((t): t is Transaction => t !== null);
   const fixed = recalcTxs(txs);
-  const totalTopup = round2(
-    fixed.filter((t) => t.type === "topup").reduce((s, t) => s + t.amount, 0)
-  );
-  const totalExpense = round2(
-    fixed.filter((t) => t.type === "expense").reduce((s, t) => s + t.amount, 0)
-  );
+  const { totalTopup, totalExpense } = summarizePeriod(fixed);
   const now = new Date().toISOString();
   return {
     id: typeof r.id === "string" && r.id ? r.id : uid(),
@@ -156,7 +157,7 @@ function loadInitial(): AppState {
 /* ============ reducer ============ */
 
 type Action =
-  | { type: "ADD_TOPUP"; amount: number }
+  | { type: "ADD_TOPUP"; amount: number; comment?: string }
   | {
       type: "ADD_EXPENSE";
       category: string;
@@ -167,7 +168,7 @@ type Action =
   | {
       type: "UPDATE_TX";
       id: string;
-      patch: Partial<Pick<Transaction, "category" | "amount" | "hasReceipt">>;
+      patch: Partial<Pick<Transaction, "category" | "amount" | "hasReceipt" | "comment">>;
     }
   | { type: "DELETE_TX"; id: string }
   | { type: "CLOSE_REPORT"; carryOver: boolean }
@@ -175,13 +176,14 @@ type Action =
   | { type: "SET_HINTS"; category: string; hints: number[] }
   | { type: "IMPORT"; data: unknown };
 
-function reducer(state: AppState, action: Action): AppState {
+export function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
     case "ADD_TOPUP": {
       const tx = {
         ...makeTx({
           type: "topup",
           category: "Пополнение",
+          ...(action.comment?.trim() ? { comment: action.comment.trim() } : {}),
           amount: action.amount,
           hasReceipt: false,
         }),
@@ -201,6 +203,7 @@ function reducer(state: AppState, action: Action): AppState {
           category: action.category,
           amount: action.amount,
           hasReceipt: action.hasReceipt,
+          ...(action.category === CARRY_LABELS.expense ? { carryOver: false } : {}),
         },
         action.date
       );
@@ -220,6 +223,11 @@ function reducer(state: AppState, action: Action): AppState {
           ? {
               ...t,
               ...action.patch,
+              ...(isCarryOver(t)
+                ? { carryOver: true }
+                : action.patch.category === CARRY_LABELS[t.type]
+                  ? { carryOver: false }
+                  : {}),
               amount:
                 action.patch.amount !== undefined
                   ? round2(Math.abs(action.patch.amount))
@@ -247,16 +255,9 @@ function reducer(state: AppState, action: Action): AppState {
     }
 
     case "CLOSE_REPORT": {
-      if (state.transactions.length === 0) return state;
+      if (!state.transactions.some((t) => !isCarryOver(t))) return state;
       const txs = recalcTxs(state.transactions);
-      const totalTopup = round2(
-        txs.filter((t) => t.type === "topup").reduce((s, t) => s + t.amount, 0)
-      );
-      const totalExpense = round2(
-        txs
-          .filter((t) => t.type === "expense")
-          .reduce((s, t) => s + t.amount, 0)
-      );
+      const { totalTopup, totalExpense } = summarizePeriod(txs);
       const finalBalance = lastBalance(txs);
       const report: Report = {
         id: uid(),
@@ -273,10 +274,8 @@ function reducer(state: AppState, action: Action): AppState {
       if (action.carryOver && finalBalance !== 0) {
         const carry = makeTx({
           type: finalBalance > 0 ? "topup" : "expense",
-          category:
-            finalBalance > 0
-              ? "Остаток с прошлого отчёта"
-              : "Долг с прошлого отчёта",
+          category: CARRY_LABELS[finalBalance > 0 ? "topup" : "expense"],
+          carryOver: true,
           amount: Math.abs(finalBalance),
           hasReceipt: false,
         });
@@ -324,7 +323,7 @@ function reducer(state: AppState, action: Action): AppState {
 
 interface StoreApi {
   data: AppState;
-  addTopup: (amount: number) => void;
+  addTopup: (amount: number, comment?: string) => void;
   addExpense: (
     category: string,
     amount: number,
@@ -333,7 +332,7 @@ interface StoreApi {
   ) => void;
   updateTransaction: (
     id: string,
-    patch: Partial<Pick<Transaction, "category" | "amount" | "hasReceipt">>
+    patch: Partial<Pick<Transaction, "category" | "amount" | "hasReceipt" | "comment">>
   ) => void;
   deleteTransaction: (id: string) => void;
   closeReport: (carryOver: boolean) => void;
@@ -347,16 +346,20 @@ const StoreContext = createContext<StoreApi | null>(null);
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [data, dispatch] = useReducer(reducer, undefined, loadInitial);
 
+  const lastSaved = useRef(data);
   useEffect(() => {
+    // Не перезаписываем сохранённые данные при одном открытии новой версии.
+    if (lastSaved.current === data) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      lastSaved.current = data;
     } catch {
       /* переполнение хранилища — данные останутся в памяти сессии */
     }
   }, [data]);
 
   const addTopup = useCallback(
-    (amount: number) => dispatch({ type: "ADD_TOPUP", amount: round2(amount) }),
+    (amount: number, comment?: string) => dispatch({ type: "ADD_TOPUP", amount: round2(amount), comment }),
     []
   );
   const addExpense = useCallback(
@@ -371,7 +374,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     []
   );
   const updateTransaction = useCallback(
-    (id: string, patch: Partial<Pick<Transaction, "category" | "amount" | "hasReceipt">>) =>
+    (id: string, patch: Partial<Pick<Transaction, "category" | "amount" | "hasReceipt" | "comment">>) =>
       dispatch({ type: "UPDATE_TX", id, patch }),
     []
   );

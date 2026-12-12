@@ -9,6 +9,9 @@ export interface Transaction {
   /** Всегда положительная. Знак выводится из type. */
   amount: number;
   hasReceipt: boolean;
+  /** Служебный перенос, не новая операция периода. */
+  carryOver?: boolean;
+  comment?: string;
   /** ISO-строка даты */
   date: string;
   balanceAfter: number;

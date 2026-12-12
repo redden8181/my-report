@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronRight, ClipboardCheck, FileUp } from "lucide-react";
 import { useStore } from "../store";
 import type { Report } from "../types";
-import { chronological, fmtDayMonth, nfAmount, round2 } from "../utils";
+import { chronological, fmtDayMonth, nfAmount, summarizePeriod } from "../utils";
 import { shareReportXlsx } from "../exportExcel";
 import { LedgerEmpty, LedgerTable, LedgerTotals } from "./Ledger";
 import { NewReportFlow } from "./NewReportFlow";
@@ -11,12 +11,7 @@ import { ScreenHead, SectionTitle, useToast } from "./ui";
 /** Сводка текущего (незавершённого) периода в форме отчёта. */
 export function currentAsReport(txs: Report["transactions"]): Report | null {
   if (txs.length === 0) return null;
-  const totalTopup = round2(
-    txs.filter((t) => t.type === "topup").reduce((s, t) => s + t.amount, 0)
-  );
-  const totalExpense = round2(
-    txs.filter((t) => t.type === "expense").reduce((s, t) => s + t.amount, 0)
-  );
+  const { totalTopup, totalExpense } = summarizePeriod(txs);
   // строго по дате: старые сверху, новые снизу + пересчёт балансов
   const ordered = chronological(txs);
   return {
@@ -60,6 +55,8 @@ export function ReportPreview() {
     [data.transactions]
   );
 
+  const period = useMemo(() => summarizePeriod(report?.transactions ?? []), [report]);
+
   /** Возвращает true, если файл реально ушёл (отправлен или скачан). */
   const share = async (): Promise<boolean> => {
     if (!report || sharing) return false;
@@ -100,7 +97,7 @@ export function ReportPreview() {
         title="Отчёт"
         sub={
           report
-            ? `С ${fmtDayMonth(report.startDate)} · ${report.transactions.length} операций`
+            ? `С ${fmtDayMonth(report.startDate)} · Операций: ${period.activity.length}`
             : "Период ещё не начат"
         }
       />
@@ -118,11 +115,17 @@ export function ReportPreview() {
           cls="text-ink"
         />
         <Stat
-          label={debt ? "Долг" : "Остаток"}
+          label={debt ? "Долг на конец" : "Остаток на конец"}
           value={nfAmount(Math.abs(report?.finalBalance ?? 0))}
           cls={debt ? "text-burn" : "text-pine"}
         />
       </div>
+
+      {period.openingBalance !== 0 && (
+        <p className="mx-4 mt-2 text-[13px] text-muted">
+          {period.openingBalance < 0 ? "Долг" : "Остаток"} на начало: {nfAmount(Math.abs(period.openingBalance))} ₽
+        </p>
+      )}
 
       {/* действия — сразу вверху: за файлом заходят в первую очередь */}
       <div className="mx-4 mt-3 space-y-2.5">
@@ -130,15 +133,15 @@ export function ReportPreview() {
         <button
           type="button"
           onClick={() => setConfirmOpen(true)}
-          disabled={empty}
+          disabled={period.activity.length === 0}
           className={`w-full rounded-2xl px-4 py-4 text-left transition active:scale-[0.98] ${
-            empty ? "bg-tint" : "pine-glow bg-pine"
+            period.activity.length === 0 ? "bg-tint" : "pine-glow bg-pine"
           }`}
         >
           <div className="flex items-center gap-3">
             <span
               className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
-                empty ? "bg-card/60 text-muted" : "bg-card/15 text-card"
+                period.activity.length === 0 ? "bg-card/60 text-muted" : "bg-card/15 text-card"
               }`}
             >
               <ClipboardCheck size={21} strokeWidth={2.2} />
@@ -146,23 +149,23 @@ export function ReportPreview() {
             <span className="min-w-0 flex-1">
               <span
                 className={`block font-display text-[16px] font-extrabold leading-tight ${
-                  empty ? "text-muted" : "text-card"
+                  period.activity.length === 0 ? "text-muted" : "text-card"
                 }`}
               >
-                Сдать отчёт, начать новый
+                Закрыть период
               </span>
               <span
                 className={`mt-0.5 block text-[11px] leading-snug ${
-                  empty ? "text-muted/70" : "text-card/70"
+                  period.activity.length === 0 ? "text-muted/70" : "text-card/70"
                 }`}
               >
-                Проверим чеки → соберём Excel → откроем новый период
+                Проверка чеков и перенос остатка
               </span>
             </span>
             <ChevronRight
               size={18}
               strokeWidth={2.6}
-              className={empty ? "text-muted/50" : "text-card/60"}
+              className={period.activity.length === 0 ? "text-muted/50" : "text-card/60"}
             />
           </div>
         </button>
@@ -179,7 +182,7 @@ export function ReportPreview() {
           }`}
         >
           <FileUp size={17} strokeWidth={2.6} />
-          {sharing ? "Формирую файл…" : "Просто скачать Excel сейчас"}
+          {sharing ? "Формирую файл…" : "Скачать Excel"}
         </button>
       </div>
 
@@ -190,7 +193,11 @@ export function ReportPreview() {
           <LedgerEmpty hint="Пока нечего показывать — добавьте операции на главном экране" />
         ) : (
           <>
-            <LedgerTable txs={report.transactions} />
+            {period.activity.length > 0 ? (
+              <LedgerTable txs={period.activity} />
+            ) : (
+              <LedgerEmpty hint="Новых операций в этом периоде пока нет" />
+            )}
             <LedgerTotals
               topup={report.totalTopup}
               expense={report.totalExpense}
@@ -201,14 +208,14 @@ export function ReportPreview() {
       </div>
 
       {/* мастер закрытия периода с проверкой чеков */}
-      <NewReportFlow
+      {confirmOpen && <NewReportFlow
         open={confirmOpen}
         onClose={() => setConfirmOpen(false)}
         report={report}
         onShare={share}
         sharing={sharing}
         onFinish={finish}
-      />
+      />}
 
       {node}
     </div>

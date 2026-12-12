@@ -46,8 +46,11 @@ export function LedgerTable({ txs }: { txs: Transaction[] }) {
                   {fmtTime(t.date)}
                 </div>
               </td>
-              <td className="truncate py-2.5 pr-1 text-[12px] font-medium text-ink">
-                {t.category}
+              <td className="py-2.5 pr-1 text-[12px] font-medium text-ink">
+                <div className="truncate">{t.category}</div>
+                {t.comment && (
+                  <div className="mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere] text-[11px] leading-snug text-muted">{t.comment}</div>
+                )}
               </td>
               <td
                 className={`py-2.5 text-right font-mono text-[12px] font-bold ${

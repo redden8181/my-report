@@ -9,6 +9,8 @@ import {
   fmtTime,
   norm,
   reportTitle,
+  summarizePeriod,
+  isCarryOver,
   txMatchesQuery,
 } from "../utils";
 import { shareReportXlsx } from "../exportExcel";
@@ -26,6 +28,7 @@ function ReportDetail({
 }) {
   const { show, node } = useToast();
   const [sharing, setSharing] = useState(false);
+  const period = useMemo(() => summarizePeriod(report?.transactions ?? []), [report]);
 
   const share = async () => {
     if (!report || sharing) return;
@@ -50,11 +53,16 @@ function ReportDetail({
             <div className="mb-3 font-display text-[16px] font-bold leading-tight text-ink">
               {reportTitle(report.startDate, report.endDate)}
               <span className="ml-2 font-mono text-[11px] font-medium text-muted">
-                {report.transactions.length} оп.
+                {period.activity.length} оп.
               </span>
             </div>
             <div className="panel rounded-[22px] px-4 py-4">
-              <LedgerTable txs={report.transactions} />
+              {period.openingBalance !== 0 && (
+                <p className="mb-3 text-[13px] text-muted">
+                  {period.openingBalance < 0 ? "Долг" : "Остаток"} на начало: {formatMoney(Math.abs(period.openingBalance))}
+                </p>
+              )}
+              {period.activity.length > 0 && <LedgerTable txs={period.activity} />}
               <LedgerTotals
                 topup={report.totalTopup}
                 expense={report.totalExpense}
@@ -115,6 +123,7 @@ function SearchResults({
                   <span className="block truncate text-[14px] font-semibold leading-tight text-ink">
                     {tx.category}
                   </span>
+                  {tx.comment && <span className="block break-words text-[12px] leading-snug text-muted">{tx.comment}</span>}
                   <span className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-muted">
                     {fmtDayMonth(tx.date)} · {fmtTime(tx.date)}
                     {tx.hasReceipt && (
@@ -160,7 +169,7 @@ export function ReportsHistory() {
     const out: Hit[] = [];
     for (const report of data.reports) {
       for (const tx of report.transactions) {
-        if (txMatchesQuery(tx, query)) out.push({ report, tx });
+        if (!isCarryOver(tx) && txMatchesQuery(tx, query)) out.push({ report, tx });
       }
     }
     out.sort((a, b) => b.tx.date.localeCompare(a.tx.date));
@@ -265,7 +274,7 @@ export function ReportsHistory() {
                   </div>
                   <div className="mt-3 flex flex-wrap gap-1.5">
                     <span className="rounded-lg bg-tint px-2.5 py-1 font-mono text-[11px] font-bold text-muted">
-                      {r.transactions.length} оп.
+                      {r.transactions.filter((t) => !isCarryOver(t)).length} оп.
                     </span>
                     <span className="rounded-lg bg-tint px-2.5 py-1 font-mono text-[11px] font-bold text-ink">
                       −{formatMoney(r.totalExpense)}
