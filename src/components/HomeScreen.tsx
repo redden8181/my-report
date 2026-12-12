@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -483,8 +484,9 @@ export function HomeScreen() {
   /** Фокус ставим синхронно внутри жеста — только так iOS
    *  открывает клавиатуру сразу вместе со шторкой. */
   const openTopup = () => {
-    topupInputRef.current?.focus();
-    setTopupOpen(true);
+    // Сначала монтируем видимое поле, затем один раз открываем клавиатуру.
+    flushSync(() => setTopupOpen(true));
+    topupInputRef.current?.focus({ preventScroll: true });
   };
 
   return (
@@ -492,11 +494,9 @@ export function HomeScreen() {
       <BalanceHero onTopup={openTopup} />
       <ExpenseForm />
       <History />
-      <TopupModal
-        open={topupOpen}
-        onClose={() => setTopupOpen(false)}
-        inputRef={topupInputRef}
-      />
+      {topupOpen && (
+        <TopupModal onClose={() => setTopupOpen(false)} inputRef={topupInputRef} />
+      )}
     </div>
   );
 }
